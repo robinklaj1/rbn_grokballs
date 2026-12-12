@@ -93,6 +93,36 @@ async function xaiChat(messages, extra) {
   return JSON.parse(text).choices[0].message.content || '';
 }
 
+// ---------- /api/look: vision on a camera frame (sketch of a device or any held-up object) ----------
+const LOOK_MODEL = env.XAI_LOOK_MODEL || 'grok-4.20-0309-non-reasoning';
+const LOOK_PROMPT = 'You look at one photo from a desk camera. Someone holds something up. Reply with JSON only: ' +
+  '{"summary": one short spoken sentence saying what is held up (if it is a sketch or diagram of a device, e.g. a sketch of a desk robot with a camera, mic and servo, naming the labelled parts), ' +
+  '"is_robot_sketch": true if it is a hand-drawn sketch or diagram of a device or robot with labelled parts, else false, ' +
+  '"parts": array of short lowercase part names read from the labels (empty if none)}. Keep summary under 25 words, plain words, no markdown.';
+async function lookImage(dataUrl) {
+  if (!XAI_API_KEY) return { ok: false, error: 'Vision is not set up on the server.' };
+  if (typeof dataUrl !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl)) return { ok: false, error: 'I could not read that picture.' };
+  try {
+    const r = await fetch('https://api.x.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + XAI_API_KEY },
+      body: JSON.stringify({ model: LOOK_MODEL, temperature: 0.2, max_tokens: 400, response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content: [{ type: 'text', text: LOOK_PROMPT }, { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }] }] }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await r.text();
+    if (!r.ok) { console.log('[look] xAI ' + r.status); return { ok: false, error: 'I could not see that clearly. Try again.' }; }
+    let c = JSON.parse(text).choices[0].message.content || '';
+    c = c.replace(/^\s*\x60\x60\x60(?:json)?/i, '').replace(/\x60\x60\x60\s*$/, '');
+    const j = JSON.parse(c);
+    const parts = Array.isArray(j.parts) ? j.parts.map((x) => String(x).toLowerCase().trim()).filter(Boolean).slice(0, 12) : [];
+    return { ok: true, summary: String(j.summary || '').slice(0, 300), is_robot_sketch: j.is_robot_sketch === true, parts };
+  } catch (e) {
+    console.log('[look] failed: ' + (e && e.name));
+    return { ok: false, error: e && e.name === 'TimeoutError' ? 'That took too long. Try again.' : 'I could not see that clearly. Try again.' };
+  }
+}
+
 async function runDirect(task_id) {
   const t = tasks.get(task_id);
   if (!t || t.answered) return;
@@ -199,6 +229,11 @@ const server = http.createServer(async (req, res) => {
       if (MODE === 'direct') runDirect(task_id);
       else runBots(task_id, publicUrl || 'http://' + (req.headers.host || 'localhost:' + PORT));
       return;
+    }
+
+    if (route === 'POST /api/look') {
+      const b = await readBody(req);
+      return sendJson(res, 200, await lookImage(b.image));
     }
 
     if (route === 'POST /api/callback') {

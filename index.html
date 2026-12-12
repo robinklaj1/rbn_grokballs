@@ -1063,5 +1063,75 @@ function nextAsk() {
   });
 }
 </script>
+<style id="look-css">
+  #lookBtn { position:absolute; top:8px; right:8px; z-index:3; margin:0; padding:5px 10px; font-size:12px; border-radius:8px; }
+  #lookBtn:disabled { opacity:.6; }
+</style>
+<script type="module" id="look-proposal">
+/* Look: show the camera a sketch or object, robot describes it, thumbs up delegates to Research Grok */
+const lookBtn = document.createElement("button");
+lookBtn.id = "lookBtn"; lookBtn.type = "button"; lookBtn.textContent = "Look (L)";
+document.getElementById("camWrap")?.appendChild(lookBtn);
+
+let looking = false;
+function captureFrame() {
+  const v = document.getElementById("video");
+  if (!v || v.readyState < 2 || !v.videoWidth) return null;
+  const w = 768, h = Math.round(v.videoHeight * w / v.videoWidth);
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  c.getContext("2d").drawImage(v, 0, 0, w, h); // raw video pixels, so not mirrored
+  return c.toDataURL("image/jpeg", 0.8);
+}
+function joinParts(a) { return a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; }
+const say = (t) => { try { window.speakNudge(t); } catch (e) { window.robot.say(t); } };
+
+async function look() {
+  if (looking || (window.askYesNoPending && window.askYesNoPending())) return;
+  const img = captureFrame();
+  if (!img) { window.robot.say("I can't see the camera yet.", 3000); return; }
+  looking = true; lookBtn.disabled = true; lookBtn.textContent = "Looking...";
+  window.robot.say("Looking...", 3000);
+  let j = null;
+  try {
+    const r = await fetch("/api/look", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
+    j = await r.json();
+  } catch { j = { ok: false, error: "I could not see that clearly. Try again." }; }
+  looking = false; lookBtn.disabled = false; lookBtn.textContent = "Look (L)";
+  if (!j || !j.ok) { say((j && j.error) || "I could not see that clearly. Try again."); return; }
+
+  const parts = Array.isArray(j.parts) ? j.parts : [];
+  let prompt, task;
+  if (j.is_robot_sketch && parts.length) {
+    prompt = "That's a sketch of a desk robot with a " + joinParts(parts) + ". Want Research Grok to source the parts and estimate the build cost?";
+    task = "Source the parts for a desk robot with " + joinParts(parts) + " and estimate total build cost. Short parts list with prices and a total.";
+  } else {
+    let s = String(j.summary || "").trim().replace(/[.!?]+$/, "");
+    if (!s) { say("I can't tell what that is. Try holding it closer."); return; }
+    s = /^(a|an|the|this|that|it)\b/i.test(s) ? s : "It looks like " + s;
+    prompt = s.charAt(0).toUpperCase() + s.slice(1) + ". Want Research Grok to look into it?";
+    task = "Look into this and give a short, useful summary: " + String(j.summary || "");
+  }
+  const ok = window.askYesNo(prompt, {
+    timeoutMs: 22000, // the question takes a few seconds to read out
+    onYes: async () => {
+      try {
+        const r = await fetch("/api/delegate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task, context: "Proposal from the camera (Look). Spoken style, under 40 words, then the list." }) });
+        if (!r.ok) throw new Error("delegate " + r.status);
+        say("On it. Research Grok is working on it.");
+      } catch (e) { console.warn(e); say("I could not hand that over. Try again."); }
+    },
+    onNo: () => say("Okay, skipping."),
+    onTimeout: () => window.robot.say("No answer.", 3000),
+  });
+  if (!ok) window.robot.say("I'm still waiting for an answer.", 3000);
+}
+window.look = look;
+lookBtn.onclick = () => { lookBtn.blur(); look(); };
+addEventListener("keydown", (e) => {
+  if (e.code !== "KeyL" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  look();
+});
+</script>
 </body>
 </html>
