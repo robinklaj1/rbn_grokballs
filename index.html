@@ -253,7 +253,8 @@ function computeMetric(lm, w, h) {
 // ======================================================================
 const SLOUCH_RATIO = 0.85;      // slouch = effective more than 15% below baseline
 const ZERO_RATIO = 0.60;        // score 0 at 40% below baseline
-const ALERT_AFTER_MS = 10000;   // 10 s continuous slouch
+const ALERT_AFTER_MS = 3000;    // nudge after 3 s with score below ALERT_SCORE
+const ALERT_SCORE = 50;         // score below this counts toward the nudge
 const NUDGE_GAP_MS = 30000;     // max one nudge per 30 s
 const NUDGES = [
   "Hey, sit up tall for me.",
@@ -263,7 +264,7 @@ const NUDGES = [
 ];
 let baseline = null, calibrating = false, calibSamples = [];
 let effSmooth = null, score = null, slouchSince = null, lastNudge = -Infinity, nudgeIdx = 0;
-let postureAlert = false;
+let postureAlert = false, lowSince = null;
 
 window.posture = {
   get() {
@@ -280,7 +281,7 @@ function setStatus(t) { $("status").textContent = t; }
 function updatePosture(eff, now) {
   if (calibrating) { if (eff != null) calibSamples.push(eff); return; }
   if (baseline == null) { setStatus(eff == null ? "no person visible" : "press Calibrate while sitting up straight"); return; }
-  if (eff == null) { slouchSince = null; setStatus("no person visible"); return; }
+  if (eff == null) { slouchSince = null; lowSince = null; setStatus("no person visible"); return; }
 
   effSmooth = effSmooth == null ? eff : effSmooth + (eff - effSmooth) * 0.3;
   const ratio = effSmooth / baseline;
@@ -293,7 +294,8 @@ function updatePosture(eff, now) {
     if (!slouchSince) slouchSince = now;
     const secs = (now - slouchSince) / 1000;
     setStatus("slouching " + Math.floor(secs) + "s");
-    if (now - slouchSince >= ALERT_AFTER_MS) {
+    if (score < ALERT_SCORE) { if (!lowSince) lowSince = now; } else lowSince = null;
+    if (lowSince && now - lowSince >= ALERT_AFTER_MS) {
       if (!postureAlert) { postureAlert = true; if (robotState !== "speaking") window.robot.setState("alert"); }
       if (now - lastNudge >= NUDGE_GAP_MS) {
         lastNudge = now;
@@ -301,7 +303,7 @@ function updatePosture(eff, now) {
       }
     }
   } else {
-    slouchSince = null;
+    slouchSince = null; lowSince = null;
     setStatus("good");
     if (postureAlert) { postureAlert = false; if (robotState === "alert") window.robot.setState("idle"); }
   }
@@ -511,7 +513,7 @@ window.speakNudge = async function (text) {
     if (!r.ok) throw new Error("tts " + r.status);
     const a = new Audio(URL.createObjectURL(await r.blob()));
     a.onplay = () => window.robot.setState("speaking");
-    a.onended = a.onerror = () => window.robot.setState(window.posture.get().seconds_slouching >= 10 ? "alert" : "idle");
+    a.onended = a.onerror = () => window.robot.setState((window.posture.get().score ?? 100) < 50 ? "alert" : "idle");
     await a.play();
   } catch (e) { console.warn("tts fallback", e); browserSpeak(text); }
 };
