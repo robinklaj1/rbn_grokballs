@@ -20,6 +20,8 @@ Then open **http://localhost:8787** in Chrome and allow the camera. Use `localho
 2. Sit up straight and click **Calibrate** (3 second countdown).
 3. Slouch for 10 seconds: the LED ring turns red and the robot speaks a nudge (max one per 30 s). Sit up and the score recovers.
 
+Troubleshooting: if the page says the camera is denied, click the camera icon in Chrome's address bar, allow it, and reload. Check Node with `node -v` (18 or newer).
+
 ## Keys
 
 Later features read API keys from a `.env` file next to `server.js` (`KEY=value` per line). `.env` is git-ignored and keys never go into the HTML.
