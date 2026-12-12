@@ -416,5 +416,116 @@ function loop() {
   requestAnimationFrame(loop);
 })();
 </script>
+<script type="module">
+/* F2 voice (Voice Builder) */
+// Voice (ElevenLabs Agents). Paste as its own <script type="module"> just before </body>, AFTER the existing module script.
+// Needs page globals: window.robot, window.taskBoard, window.posture, window.speakNudge (replaced here).
+import { Conversation } from "https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.42.0/+esm";
+
+const FALLBACK_AGENT_ID = ""; // optional: public agent id if GET /api/voice-session fails. No keys here.
+
+let conv = null;          // active session or null
+let connecting = false;
+let spaceHeld = false;
+let agentSpeaking = false;
+const seenDone = new Set();
+
+// ---------- robot state + mic ----------
+function sync() {
+  if (conv) conv.setMicMuted(!(spaceHeld && !agentSpeaking)); // open only while space held and agent silent
+  if (connecting) return window.robot.setState("thinking");
+  if (!conv) return;
+  window.robot.setState(agentSpeaking ? "speaking" : spaceHeld ? "listening" : "idle");
+}
+
+// ---------- start / stop ----------
+const btn = document.createElement("button");
+btn.textContent = "Start voice";
+document.querySelector("header").appendChild(btn);
+
+btn.onclick = async () => {
+  btn.blur();
+  if (conv) { await conv.endSession(); return; }
+  if (connecting) return;
+  connecting = true; btn.disabled = true; sync();
+  try {
+    const cfg = await fetch("/api/voice-session").then((r) => r.json()).catch(() => ({}));
+    const auth = cfg.signedUrl ? { signedUrl: cfg.signedUrl } : { agentId: cfg.agentId || FALLBACK_AGENT_ID };
+    conv = await Conversation.startSession({
+      ...auth,
+      clientTools: {
+        get_posture: () => {
+          const p = window.posture.get();
+          return JSON.stringify({ score: p.score, seconds_slouching: p.seconds_slouching });
+        },
+        delegate_task: async ({ task, context }) => {
+          const r = await fetch("/api/delegate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ task, context }),
+          });
+          const j = await r.json().catch(() => ({}));
+          return j.task_id && r.ok ? j.task_id : "delegate failed: " + (j.error || r.status);
+        },
+        show_card: ({ title, body }) => {
+          window.taskBoard.upsert({ task_id: "card-" + Date.now(), bot: title, status: "done", answer: body, label: "card" });
+          return "shown";
+        },
+      },
+      onStatusChange: ({ status }) => {
+        if (status === "disconnected") { conv = null; agentSpeaking = false; btn.textContent = "Start voice"; window.robot.setState("idle"); }
+      },
+      onModeChange: ({ mode }) => { agentSpeaking = mode === "speaking"; sync(); },
+      onError: (e) => { console.error("voice error", e); window.robot.say("Voice error: " + (e?.message || e)); },
+    });
+    btn.textContent = "Stop voice (hold space to talk)";
+  } catch (e) {
+    console.error(e);
+    window.robot.say("Could not start voice: " + (e?.message || e));
+  }
+  connecting = false; btn.disabled = false; sync();
+};
+
+// ---------- push-to-talk on space ----------
+const typing = (t) => t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || typing(e.target) || !conv) return;
+  e.preventDefault();
+  if (e.repeat || spaceHeld) return;
+  spaceHeld = true; sync();
+});
+addEventListener("keyup", (e) => {
+  if (e.code !== "Space" || typing(e.target) || !conv) return;
+  e.preventDefault();
+  spaceHeld = false; sync();
+});
+addEventListener("blur", () => { spaceHeld = false; sync(); });
+
+// ---------- speakNudge: agent says it if a session is live, else /api/tts, else the old browser voice ----------
+const browserSpeak = window.speakNudge;
+window.speakNudge = async function (text) {
+  window.robot.say(text);
+  if (conv) { conv.sendUserMessage("[SAY] " + text); return; } // agent prompt: read [SAY] lines verbatim
+  try {
+    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error("tts " + r.status);
+    const a = new Audio(URL.createObjectURL(await r.blob()));
+    a.onplay = () => window.robot.setState("speaking");
+    a.onended = a.onerror = () => window.robot.setState(window.posture.get().seconds_slouching >= 10 ? "alert" : "idle");
+    await a.play();
+  } catch (e) { console.warn("tts fallback", e); browserSpeak(text); }
+};
+
+// ---------- finished tasks: show card, say the answer ----------
+const es = new EventSource("/api/events");
+es.addEventListener("task", (e) => {
+  let t; try { t = JSON.parse(e.data); } catch { return; }
+  if (!t || t.status !== "done" || seenDone.has(t.task_id)) return;
+  seenDone.add(t.task_id);
+  window.taskBoard.upsert(t);
+  window.speakNudge("Task done. " + String(t.answer || "").slice(0, 300));
+});
+
+</script>
 </body>
 </html>
