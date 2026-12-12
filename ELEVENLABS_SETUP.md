@@ -23,7 +23,7 @@ Hey, I'm your desk robot. Hold space to talk to me.
 ```
 
 ## 3. Voice
-- Voice id: `aMSt68OGf4xUZAnLpTU8` with model `eleven_flash_v2`. This is the voice the official agents quickstart uses (https://elevenlabs.io/docs/eleven-agents/quickstart, create-agent example, tts.voice_id). The page does not name the voice. UNCERTAIN: audition it in Agent > Voice, and swap to any voice you like from the dashboard voice picker. Only the id in the Voice field matters; the code never references it.
+- Voice id: `EXAVITQu4vr4xnSDxMaL (Sarah, works on the free plan; library voices are blocked on free)` with model `eleven_flash_v2`. This is the voice the official agents quickstart uses (https://elevenlabs.io/docs/eleven-agents/quickstart, create-agent example, tts.voice_id). The page does not name the voice. UNCERTAIN: audition it in Agent > Voice, and swap to any voice you like from the dashboard voice picker. Only the id in the Voice field matters; the code never references it.
 - Voices with live moderation can't be used in agents (https://elevenlabs.io/docs/eleven-agents/customization/voice).
 
 ## 4. Client tools (Agent > Tools > Add tool > Tool type: Client)
