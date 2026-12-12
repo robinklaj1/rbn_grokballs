@@ -797,9 +797,10 @@ addEventListener("blur", () => { spaceHeld = false; sync(); });
 const browserSpeak = window.speakNudge;
 window.speakNudge = async function (text) {
   window.robot.say(text);
-  if (conv) { conv.sendUserMessage("[SAY] " + text); return; } // agent prompt: read [SAY] lines verbatim
+  const vid = window.__voiceId || ""; // custom voice picked in the header: skip the agent, use /api/tts with that voice
+  if (conv && !vid) { conv.sendUserMessage("[SAY] " + text); return; } // agent prompt: read [SAY] lines verbatim
   try {
-    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vid ? { text, voice_id: vid } : { text }) });
     if (!r.ok) throw new Error("tts " + r.status);
     const a = new Audio(URL.createObjectURL(await r.blob()));
     a.onplay = () => window.robot.setState("speaking");
@@ -1132,6 +1133,77 @@ addEventListener("keydown", (e) => {
   const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
   look();
 });
+<script id="voice-picker">
+/* Voice picker + live clone. Sets window.__voiceId (read by speakNudge). */
+(function () {
+  const hdr = document.querySelector("header"); if (!hdr) return;
+  const css = document.createElement("style");
+  css.textContent = ".vp{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.vp select,.vp button{background:rgba(255,255,255,.08);color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 9px;font:inherit;font-size:13px;max-width:200px}.vp button{cursor:pointer}.vp button:disabled{opacity:.5;cursor:default}.vp small{color:var(--muted,#8a93a6);font-size:11px}"
+    + "#cloneOv{position:fixed;inset:0;background:rgba(5,8,16,.82);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;z-index:9999}#cloneOv.on{display:flex}"
+    + "#cloneBox{background:#121827;border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:24px 28px;max-width:560px;width:90%;text-align:center}#cloneBox h2{margin:0 0 6px;font-size:18px}#cloneBox p.sc{font-size:17px;line-height:1.55;text-align:left;background:rgba(255,255,255,.05);padding:14px 16px;border-radius:10px;margin:14px 0}#cloneBox .cd{font-size:40px;font-weight:700;margin:6px 0}#cloneBox .bar{height:6px;background:rgba(255,255,255,.1);border-radius:3px;overflow:hidden}#cloneBox .bar i{display:block;height:100%;width:0;background:#ff5a5f;transition:width .25s linear}#cloneBox button{margin-top:14px;background:rgba(255,255,255,.08);color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:6px 14px;cursor:pointer}";
+  document.head.appendChild(css);
+  const wrap = document.createElement("div"); wrap.className = "vp";
+  wrap.innerHTML = '<select id="voiceSel" title="Voice for nudges and card read-outs"><option value="">Default voice</option></select><button id="cloneBtn" type="button">Clone my voice</button><small>agent replies use default voice</small>';
+  hdr.appendChild(wrap);
+  const ov = document.createElement("div"); ov.id = "cloneOv";
+  ov.innerHTML = '<div id="cloneBox"><h2 id="cloneTitle">Read this aloud</h2><div class="cd" id="cloneCd">20</div><div class="bar"><i id="cloneBar"></i></div><p class="sc" id="cloneScript"></p><button id="cloneStop" type="button">Cancel</button></div>';
+  document.body.appendChild(ov);
+  const $ = (id) => document.getElementById(id);
+  const sel = $("voiceSel"), btn = $("cloneBtn");
+  const SCRIPT = "Hi, I am recording my voice for the desk robot. I like to sit straight, stretch every hour and keep my shoulders relaxed. The quick brown fox jumps over the lazy dog, then walks by the river. Good posture helps me feel focused, calm and ready to build something useful for everyone I work with.";
+  const note = (t) => { const m = $("msg"); if (m) { m.textContent = t; setTimeout(() => { if (m.textContent === t) m.textContent = ""; }, 6000); } else console.log(t); };
+  const setVoice = (id) => { window.__voiceId = id || ""; try { localStorage.setItem("voiceId", id || ""); } catch {} };
+  async function load(selectId) {
+    try {
+      const j = await (await fetch("/api/voices")).json();
+      if (!j.ok) throw new Error(j.error || "voices");
+      sel.innerHTML = '<option value="">Default voice</option>';
+      for (const v of j.voices) {
+        const o = document.createElement("option"); o.value = v.voice_id;
+        o.textContent = (v.category === "cloned" ? "★ " : "") + v.name.split(" - ")[0]; sel.appendChild(o);
+      }
+      let want = selectId; if (want === undefined) { try { want = localStorage.getItem("voiceId") || ""; } catch { want = ""; } }
+      if (want && ![...sel.options].some((o) => o.value === want)) want = "";
+      sel.value = want; setVoice(want);
+    } catch (e) { console.warn("voices", e); }
+  }
+  sel.addEventListener("change", () => { setVoice(sel.value); if (sel.value) window.speakNudge("Hi, this is my new voice."); });
+  load();
+  let rec = null, tick = null;
+  function closeOv() { ov.classList.remove("on"); clearInterval(tick); btn.disabled = false; }
+  $("cloneStop").addEventListener("click", () => { if (rec) { rec.cancelled = true; try { rec.stop(); } catch {} } closeOv(); });
+  btn.addEventListener("click", async () => {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { note("Recording is not supported in this browser."); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true } }); }
+    catch { note("Microphone permission needed to clone your voice."); return; }
+    btn.disabled = true;
+    $("cloneScript").textContent = SCRIPT; $("cloneTitle").textContent = "Read this aloud"; $("cloneStop").textContent = "Cancel"; ov.classList.add("on");
+    const chunks = []; const mr = new MediaRecorder(stream); rec = mr; mr.cancelled = false;
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const total = 20; let left = total; $("cloneCd").textContent = left; $("cloneBar").style.width = "0";
+    mr.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop()); clearInterval(tick);
+      if (mr.cancelled) return;
+      $("cloneTitle").textContent = "Cloning your voice..."; $("cloneCd").textContent = "..."; $("cloneStop").textContent = "Hide";
+      try {
+        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+        const b64 = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = no; fr.readAsDataURL(blob); });
+        const r = await fetch("/api/clone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audio: b64, mime: blob.type }) });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.error || "clone failed");
+        await load(j.voice_id); closeOv();
+        window.speakNudge("Hi, I sound like you now.");
+      } catch (e) { closeOv(); note("Clone failed: " + (e.message || e) + " Staying on the current voice."); }
+    };
+    mr.start(); const t0 = performance.now();
+    tick = setInterval(() => {
+      const el = (performance.now() - t0) / 1000; left = Math.max(0, Math.ceil(total - el));
+      $("cloneCd").textContent = left; $("cloneBar").style.width = Math.min(100, el / total * 100) + "%";
+      if (el >= total && mr.state === "recording") mr.stop();
+    }, 250);
+  });
+})();
 </script>
 </body>
 </html>

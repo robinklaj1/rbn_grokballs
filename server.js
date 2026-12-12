@@ -176,12 +176,12 @@ function sendJson(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', ...CORS });
   res.end(JSON.stringify(obj));
 }
-function readBody(req) {
+function readBody(req, maxBody = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(Object.assign(new Error('body too large'), { code: 413 })); req.destroy(); return; }
+      if (size > maxBody) { reject(Object.assign(new Error('body too large'), { code: 413 })); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -195,6 +195,21 @@ function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
+}
+
+// Keep only the newest 2 "Desk Robot clone" voices (always keeps keepId); never touches other voices.
+async function pruneClones(keepId) {
+  const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': EL_KEY }, signal: AbortSignal.timeout(10000) });
+  if (!r.ok) return;
+  const mine = ((await r.json()).voices || [])
+    .filter((v) => v.category === 'cloned' && /^Desk Robot clone/.test(v.name || ''))
+    .sort((a, b) => (b.created_at_unix || 0) - (a.created_at_unix || 0));
+  const keep = new Set([keepId]);
+  for (const v of mine) if (keep.size < 2) keep.add(v.voice_id);
+  for (const v of mine) {
+    if (keep.has(v.voice_id)) continue;
+    await fetch('https://api.elevenlabs.io/v1/voices/' + encodeURIComponent(v.voice_id), { method: 'DELETE', headers: { 'xi-api-key': EL_KEY }, signal: AbortSignal.timeout(10000) });
+  }
 }
 
 // ---------- routes ----------
@@ -247,6 +262,53 @@ const server = http.createServer(async (req, res) => {
       else if (TERMINAL.has(String(fields.status).toLowerCase())) finish(b.task_id, fields);
       else update(b.task_id, { task: t.task, ...fields });
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (route === 'GET /api/voices') {
+      if (!EL_KEY) return sendJson(res, 503, { ok: false, error: 'ELEVENLABS_API_KEY not set' });
+      const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': EL_KEY }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) return sendJson(res, 502, { ok: false, error: 'elevenlabs ' + r.status });
+      const j = await r.json();
+      const voices = (j.voices || [])
+        .filter((v) => v.category === 'premade' || v.category === 'cloned')
+        .map((v) => ({ name: v.name, voice_id: v.voice_id, category: v.category }))
+        .sort((a, b) => (a.category === b.category ? a.name.localeCompare(b.name) : a.category === 'cloned' ? -1 : 1));
+      return sendJson(res, 200, { ok: true, default: EL_VOICE, voices });
+    }
+
+    // Body: { audio: <base64>, mime?: 'audio/webm' | 'audio/wav' }. Returns { ok, voice_id, name, ms }.
+    if (route === 'POST /api/clone') {
+      if (!EL_KEY) return sendJson(res, 503, { ok: false, error: 'ELEVENLABS_API_KEY not set' });
+      const body = await readBody(req, 12e6);
+      const b64 = String(body.audio || '').replace(/^data:[^,]*,/, '');
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length < 2000) return sendJson(res, 400, { ok: false, error: 'audio missing or too short' });
+      const mime = String(body.mime || 'audio/webm').split(';')[0];
+      const ext = /wav/.test(mime) ? 'wav' : /mp4|m4a/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : 'webm';
+      const t0 = Date.now();
+      const d = new Date(Date.now() + 7 * 3600e3); // Asia/Bangkok label
+      const name = 'Desk Robot clone ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+      const form = new FormData();
+      form.append('name', name);
+      form.append('files', new Blob([buf], { type: mime }), 'sample.' + ext);
+      const r = await fetch('https://api.elevenlabs.io/v1/voices/add', { method: 'POST', headers: { 'xi-api-key': EL_KEY }, body: form, signal: AbortSignal.timeout(60000) });
+      const txt = await r.text();
+      if (!r.ok) return sendJson(res, 502, { ok: false, error: 'elevenlabs ' + r.status + ': ' + txt.slice(0, 200) });
+      let voice_id = ''; try { voice_id = JSON.parse(txt).voice_id; } catch {}
+      if (!voice_id) return sendJson(res, 502, { ok: false, error: 'no voice_id returned' });
+      // Probe: ElevenLabs sometimes demands voice verification (captcha) before a clone can speak.
+      const probe = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voice_id) + '?output_format=mp3_22050_32', {
+        method: 'POST', headers: { 'xi-api-key': EL_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Hi.', model_id: 'eleven_flash_v2_5' }), signal: AbortSignal.timeout(15000),
+      }).catch(() => null);
+      if (probe && !probe.ok) {
+        const pt = (await probe.text()).slice(0, 300);
+        fetch('https://api.elevenlabs.io/v1/voices/' + encodeURIComponent(voice_id), { method: 'DELETE', headers: { 'xi-api-key': EL_KEY } }).catch(() => {});
+        return sendJson(res, 422, { ok: false, error: /verif|captcha/i.test(pt) ? 'ElevenLabs needs to verify this voice (captcha). Try again with a longer, clearer recording.' : 'clone cannot speak: ' + probe.status, ms: Date.now() - t0 });
+      }
+      sendJson(res, 200, { ok: true, voice_id, name, ms: Date.now() - t0 });
+      pruneClones(voice_id).catch((e) => console.log('[clone] prune failed: ' + (e.message || e)));
+      return;
     }
 
     if (route === 'POST /api/tts') {
