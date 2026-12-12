@@ -1332,7 +1332,7 @@ addEventListener("keydown", (e) => {
   document.body.appendChild(ov);
   const $ = (id) => document.getElementById(id);
   const sel = $("voiceSel"), btn = $("cloneBtn");
-  const SCRIPT = "Hi, I am recording my voice for the desk robot. I like to sit straight, stretch every hour and keep my shoulders relaxed. The quick brown fox jumps over the lazy dog, then walks by the river. Good posture helps me feel focused, calm and ready to build something useful for everyone I work with.";
+  const SCRIPT = "Hi, I am GrokBalls, your desk buddy. Sit up straight, stretch every hour, and keep building something great.";
   const note = (t) => { const m = $("msg"); if (m) { m.textContent = t; setTimeout(() => { if (m.textContent === t) m.textContent = ""; }, 6000); } else console.log(t); };
   const setVoice = (id) => { window.__voiceId = id || ""; try { localStorage.setItem("voiceId", id || ""); } catch {} };
   async function load(selectId) {
@@ -1363,7 +1363,7 @@ addEventListener("keydown", (e) => {
     $("cloneScript").textContent = SCRIPT; $("cloneTitle").textContent = "Read this aloud"; $("cloneStop").textContent = "Cancel"; ov.classList.add("on");
     const chunks = []; const mr = new MediaRecorder(stream); rec = mr; mr.cancelled = false;
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const total = 20; let left = total; $("cloneCd").textContent = left; $("cloneBar").style.width = "0";
+    const total = 12; let left = total; $("cloneCd").textContent = left; $("cloneBar").style.width = "0";
     mr.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop()); clearInterval(tick);
       if (mr.cancelled) return;
