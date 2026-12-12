@@ -292,12 +292,41 @@ let baseline = null, calibrating = false, calibSamples = [];
 let effSmooth = null, score = null, slouchSince = null, lastNudge = -Infinity, nudgeIdx = 0;
 let postureAlert = false, lowSince = null;
 
+
+// ======================================================================
+// Session posture stats (since calibration). Stretch pause and no-person
+// time count as neither good nor slouching (they end a good streak).
+// ======================================================================
+const stats = { slouchCount: 0, bestGoodMs: 0, curGoodMs: 0, scoreSum: 0, scoreN: 0, trackedMs: 0, slouchMs: 0, lastT: null, lastSampleT: -Infinity, episodeCounted: false };
+function statsReset() { Object.assign(stats, { slouchCount: 0, bestGoodMs: 0, curGoodMs: 0, scoreSum: 0, scoreN: 0, trackedMs: 0, slouchMs: 0, lastT: null, lastSampleT: -Infinity, episodeCounted: false }); }
+function statsEndGood() { stats.bestGoodMs = Math.max(stats.bestGoodMs, stats.curGoodMs); stats.curGoodMs = 0; }
+function statsTick(kind, now) { // kind: "good" | "slouch" | "skip"
+  if (baseline == null) { stats.lastT = now; return; }
+  const dt = stats.lastT == null ? 0 : Math.min(Math.max(now - stats.lastT, 0), 1000);
+  stats.lastT = now;
+  if (kind === "skip") { statsEndGood(); return; }
+  stats.trackedMs += dt;
+  if (kind === "slouch") { stats.slouchMs += dt; statsEndGood(); }
+  else { stats.curGoodMs += dt; stats.bestGoodMs = Math.max(stats.bestGoodMs, stats.curGoodMs); }
+  if (score != null && now - stats.lastSampleT >= 1000) { stats.lastSampleT = now; stats.scoreSum += score; stats.scoreN++; }
+}
+function statsGet() {
+  return {
+    slouch_count: stats.slouchCount,
+    best_good_streak_seconds: Math.round(stats.bestGoodMs / 1000),
+    current_good_streak_seconds: Math.round(stats.curGoodMs / 1000),
+    avg_score: stats.scoreN ? Math.round(stats.scoreSum / stats.scoreN) : (score == null ? null : Math.round(score)),
+    minutes_tracked: Math.round(stats.trackedMs / 6000) / 10,
+    seconds_slouching_total: Math.round(stats.slouchMs / 1000),
+  };
+}
 window.posture = {
   get() {
     return {
       score: score == null ? null : Math.round(score),
       seconds_slouching: slouchSince ? Math.floor((performance.now() - slouchSince) / 1000) : 0,
       calibrated: baseline != null,
+      ...statsGet(),
     };
   },
 };
@@ -306,15 +335,16 @@ function setStatus(t) { $("status").textContent = t; }
 
 function updatePosture(eff, now) {
   if (stretchNow) {
-    slouchSince = null; lowSince = null;
+    slouchSince = null; lowSince = null; stats.episodeCounted = false;
     if (postureAlert) { postureAlert = false; if (robotState === "alert") window.robot.setState("idle"); }
+    statsTick("skip", now);
     if (calibrating) return;
     setStatus("stretch, nice");
     return;
   }
   if (calibrating) { if (eff != null) calibSamples.push(eff); return; }
-  if (baseline == null) { setStatus(eff == null ? "no person visible" : "press Calibrate while sitting up straight"); return; }
-  if (eff == null) { slouchSince = null; lowSince = null; setStatus("no person visible"); return; }
+  if (baseline == null) { stats.lastT = now; setStatus(eff == null ? "no person visible" : "press Calibrate while sitting up straight"); return; }
+  if (eff == null) { slouchSince = null; lowSince = null; stats.episodeCounted = false; statsTick("skip", now); setStatus("no person visible"); return; }
 
   effSmooth = effSmooth == null ? eff : effSmooth + (eff - effSmooth) * 0.3;
   const ratio = effSmooth / baseline;
@@ -327,8 +357,10 @@ function updatePosture(eff, now) {
     if (!slouchSince) slouchSince = now;
     const secs = (now - slouchSince) / 1000;
     setStatus("slouching " + Math.floor(secs) + "s");
-    if (score < ALERT_SCORE) { if (!lowSince) lowSince = now; } else lowSince = null;
+    if (score < ALERT_SCORE) { if (!lowSince) lowSince = now; } else { lowSince = null; stats.episodeCounted = false; }
+    statsTick("slouch", now);
     if (lowSince && now - lowSince >= ALERT_AFTER_MS) {
+      if (!stats.episodeCounted) { stats.episodeCounted = true; stats.slouchCount++; }
       if (!postureAlert) { postureAlert = true; if (robotState !== "speaking") window.robot.setState("alert"); }
       if (now - lastNudge >= NUDGE_GAP_MS) {
         lastNudge = now;
@@ -336,7 +368,8 @@ function updatePosture(eff, now) {
       }
     }
   } else {
-    slouchSince = null; lowSince = null;
+    slouchSince = null; lowSince = null; stats.episodeCounted = false;
+    statsTick("good", now);
     setStatus("good");
     if (postureAlert) { postureAlert = false; if (robotState === "alert") window.robot.setState("idle"); }
   }
@@ -359,6 +392,7 @@ $("calibrateBtn").onclick = () => {
     if (calibSamples.length < 10) { setStatus("calibration failed: I couldn't see your ears and shoulders"); return; }
     const s = calibSamples.slice().sort((a, b) => a - b);
     baseline = s[Math.floor(s.length / 2)];
+    statsReset();
     effSmooth = null; score = null; slouchSince = null; postureAlert = false;
     window.robot.setState("idle");
     window.robot.say("Got it. That's your good posture.", 3000);
