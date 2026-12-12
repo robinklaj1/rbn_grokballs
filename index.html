@@ -913,5 +913,155 @@ function updateRing() {
 }
 
 </script>
+<style id="gesture-css">
+  .approval { margin-top:8px; font-size:12px; }
+  .approval.waiting { color:#ffb020; }
+  .approval.none { color:var(--muted); }
+  .approval .stamp { display:inline-block; padding:3px 12px; border:3px solid; border-radius:8px; font-weight:800; font-size:15px; letter-spacing:.12em; text-transform:uppercase; transform:rotate(-8deg); }
+  .approval .stamp.ok { color:#3fd47a; border-color:#3fd47a; box-shadow:0 0 12px rgba(63,212,122,.5); }
+  .approval .stamp.no { color:#ff4d4f; border-color:#ff4d4f; box-shadow:0 0 12px rgba(255,77,79,.5); }
+  body.approved-flash { --ring:#3fd47a !important; }
+  body.approved-flash #glow { opacity:1 !important; }
+  #gestureHint { position:absolute; left:8px; bottom:8px; padding:3px 8px; border-radius:8px; background:rgba(0,0,0,.6); color:#fff; font-size:12px; display:none; z-index:3; }
+  #gestureHint.show { display:block; }
+</style>
+<script type="module" id="gesture-approval">
+/* Thumbs up = yes, thumbs down = no (GestureRecognizer). Nothing is sent anywhere. */
+import { FilesetResolver, GestureRecognizer } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs";
+
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
+const GESTURE_MODEL = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
+const HOLD_MS = 700, MIN_SCORE = 0.6, TIMEOUT_MS = 15000;
+
+let recognizer = null, pending = null;
+const cardEls = new Map();     // task_id -> card element
+const asked = new Set();       // task_ids already asked about
+
+// tag cards with their task_id (task board internals are not exposed)
+{
+  const orig = window.taskBoard.upsert.bind(window.taskBoard);
+  window.taskBoard.upsert = (t) => {
+    const before = new Set(document.querySelectorAll("#tasks .card"));
+    orig(t);
+    if (!t || !t.task_id) return;
+    let el = cardEls.get(t.task_id);
+    if (!el) {
+      el = [...document.querySelectorAll("#tasks .card")].find((c) => !before.has(c));
+      if (el) cardEls.set(t.task_id, el);
+    }
+    onCard(t);
+  };
+}
+
+// pause other speech (posture, sitting, celebration nudges) while a question is pending
+{
+  const orig = window.speakNudge;
+  window.speakNudge = function (text, ...rest) {
+    if (pending && !pending.allowSpeech) { console.log("nudge paused while waiting for thumbs up"); return; }
+    return orig.call(this, text, ...rest);
+  };
+}
+function say(text) { if (pending) pending.allowSpeech = true; try { window.speakNudge(text); } finally { if (pending) pending.allowSpeech = false; } }
+
+const hint = document.createElement("div");
+hint.id = "gestureHint";
+document.getElementById("camWrap")?.appendChild(hint);
+
+// ---------- public API: one pending question at a time ----------
+window.askYesNo = function (prompt, opts = {}) {
+  if (pending) return false;
+  const q = pending = { prompt, opts, allowSpeech: false, hold: null, holdSince: 0, timer: null };
+  hint.textContent = "👍 yes   👎 no";
+  hint.classList.add("show");
+  say(prompt);
+  q.timer = setTimeout(() => finish("timeout"), opts.timeoutMs || TIMEOUT_MS);
+  return true;
+};
+window.askYesNoPending = () => !!pending;
+
+function finish(result) {
+  if (!pending) return;
+  const q = pending; pending = null;
+  clearTimeout(q.timer);
+  hint.classList.remove("show");
+  try {
+    if (result === "yes") q.opts.onYes && q.opts.onYes();
+    else if (result === "no") q.opts.onNo && q.opts.onNo();
+    else q.opts.onTimeout && q.opts.onTimeout();
+  } catch (e) { console.warn(e); }
+}
+
+// feed one recognition result: name = category, score = confidence, now = ms
+window.__gestureFeed = function (name, score, now) {
+  if (!pending) return;
+  const g = (name === "Thumb_Up" || name === "Thumb_Down") && score > MIN_SCORE ? name : null;
+  if (!g) { pending.hold = null; return; }
+  if (pending.hold !== g) { pending.hold = g; pending.holdSince = now; return; }
+  if (now - pending.holdSince >= HOLD_MS) finish(g === "Thumb_Up" ? "yes" : "no");
+};
+window.__gestureFinish = finish; // test hook
+
+// ---------- run recognizer only while a question is pending, every other frame ----------
+let frame = 0, lastTs = 0;
+function gLoop() {
+  requestAnimationFrame(gLoop);
+  if (!pending || !recognizer) return;
+  if (++frame % 2) return;
+  const v = document.getElementById("video");
+  if (!v || v.readyState < 2) return;
+  const ts = Math.max(performance.now(), lastTs + 1); lastTs = ts;
+  try {
+    const r = recognizer.recognizeForVideo(v, ts);
+    const c = r.gestures?.[0]?.[0];
+    window.__gestureFeed(c ? c.categoryName : null, c ? c.score : 0, ts);
+    if (pending && c) hint.textContent = "👍 yes   👎 no   (" + c.categoryName + " " + c.score.toFixed(2) + ")";
+  } catch (e) { console.warn("gesture", e); }
+}
+requestAnimationFrame(gLoop);
+
+(async () => {
+  try {
+    const vision = await FilesetResolver.forVisionTasks(WASM_URL);
+    const opts = (delegate) => ({ baseOptions: { modelAssetPath: GESTURE_MODEL, delegate }, runningMode: "VIDEO", numHands: 1 });
+    try { recognizer = await GestureRecognizer.createFromOptions(vision, opts("GPU")); }
+    catch { recognizer = await GestureRecognizer.createFromOptions(vision, opts("CPU")); }
+    window.__gestureReady = true;
+  } catch (e) { console.warn("gesture model failed to load", e); }
+})();
+
+// ---------- Use 1: approve a Comms Grok draft ----------
+function approvalEl(el) {
+  let a = el.querySelector(".approval");
+  if (!a) { a = document.createElement("div"); a.className = "approval"; el.appendChild(a); }
+  return a;
+}
+function flashGreen() {
+  document.body.classList.add("approved-flash");
+  setTimeout(() => document.body.classList.remove("approved-flash"), 2500);
+}
+const queue = [];
+function onCard(t) {
+  const el = cardEls.get(t.task_id);
+  if (!el || asked.has(t.task_id)) return;
+  const d = el._data || t;
+  if (String(d.status || "").toLowerCase() !== "done") return;
+  if (!/comms/i.test(String(d.bot || "")) || d.label === "card") return;
+  asked.add(t.task_id);
+  queue.push(t.task_id);
+  setTimeout(nextAsk, 1000); // let "Task done. <draft>" be spoken first
+}
+function nextAsk() {
+  if (pending || !queue.length) { if (queue.length) setTimeout(nextAsk, 1000); return; }
+  const id = queue.shift();
+  const el = cardEls.get(id); if (!el) return;
+  const a = approvalEl(el);
+  a.className = "approval waiting"; a.textContent = "waiting for thumbs up 👍 / down 👎";
+  window.askYesNo("Approve?", {
+    onYes: () => { a.className = "approval"; a.innerHTML = '<span class="stamp ok">Approved</span>'; flashGreen(); say("Approved"); },
+    onNo: () => { a.className = "approval"; a.innerHTML = '<span class="stamp no">Rejected</span>'; say("Rejected"); },
+    onTimeout: () => { a.className = "approval none"; a.textContent = "no answer"; },
+  });
+}
+</script>
 </body>
 </html>
