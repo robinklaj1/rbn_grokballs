@@ -34,7 +34,7 @@ const EL_AGENT = env.ELEVENLABS_AGENT_ID || '';
 const EL_VOICE = env.ELEVENLABS_VOICE_ID || 'EXAVITQu4vr4xnSDxMaL'; // stock "Sarah"
 let publicUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
 const CALLBACK_TOKEN = crypto.randomBytes(24).toString('hex');
-const BOT_TIMEOUT_MS = 60000;
+const BOT_TIMEOUT_MS = Number(env.BOT_TIMEOUT_MS) || 90000;
 const WEBHOOK_TIMEOUT_MS = 8000;
 const MAX_BODY = 1e6;
 
@@ -106,9 +106,9 @@ async function runDirect(task_id) {
     try { content = await xaiChat(messages, { response_format: { type: 'json_object' }, reasoning_effort: 'low' }); }
     catch (e) { if (e.status !== 400) throw e; content = await xaiChat(messages, {}); } // model rejected an optional param
     const { bot, answer } = parseRouted(content);
-    finish(task_id, { bot, status: 'done', answer, label: 'direct API' });
+    finish(task_id, { bot: 'Grok (direct API)', status: 'done', answer, label: 'direct API', routed_to: bot });
   } catch (e) {
-    finish(task_id, { bot: 'Chief Grok', status: 'error', answer: String(e.message || e), label: 'direct API' });
+    finish(task_id, { bot: 'Grok (direct API)', status: 'error', answer: String(e.message || e), label: 'direct API' });
   }
 }
 
@@ -131,7 +131,9 @@ async function runBots(task_id, callbackBase) {
     console.log('[delegate] webhook failed (' + (e.message || e) + '), using direct path');
     return runDirect(task_id);
   }
-  t.timer = setTimeout(() => { console.log('[delegate] no callback in 60s, using direct path'); runDirect(task_id); }, BOT_TIMEOUT_MS);
+  if (t.answered) return;
+  update(task_id, { task: t.task, bot: 'Chief Grok', status: 'routing', label: 'bots' });
+  t.timer = setTimeout(() => { console.log('[delegate] no callback in ' + BOT_TIMEOUT_MS + 'ms, using direct path'); runDirect(task_id); }, BOT_TIMEOUT_MS);
 }
 
 // ---------- http helpers ----------
