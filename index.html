@@ -241,6 +241,15 @@
   .nl { animation:nlines .5s ease-in-out infinite; } @keyframes nlines { 0%,100% { opacity:.4; } 50% { opacity:1; } }
   #robotSvg[data-face="nudge"] { animation:nshake .5s ease-in-out 2; }
   @keyframes nshake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-4px); } 75% { transform:translateX(4px); } }
+  /* voice picker + clone dialog, brand look */
+  header .vp { margin-left:0; } 
+  header .vp select, header .vp button { background:#fff; color:var(--ink); border:1.5px solid rgba(16,17,20,.18); border-radius:99px; padding:6px 14px; font-family:"DM Sans",sans-serif; }
+  header .vp button { background:var(--sky); border-color:var(--ink); font-family:Fredoka,"DM Sans",sans-serif; font-weight:600; box-shadow:0 2px 0 rgba(16,17,20,.85); }
+  header .vp small { color:var(--muted); }
+  body #cloneOv { background:rgba(16,17,20,.45); }
+  body #cloneBox { background:#fff; color:var(--ink); border:1.5px solid rgba(16,17,20,.08); border-radius:24px; box-shadow:var(--shadow); }
+  body #cloneBox h2 { font-family:Fredoka,"DM Sans",sans-serif; color:var(--ink); }
+  body #cloneBox p.sc { color:var(--ink); }
 </style>
 <script type="module" id="brand-faces">
 /* GrokBalls: header logo + Pebble expressions. Reads state only (classes, data-ring, #status). No app logic. */
@@ -260,11 +269,11 @@ const pill = (x) => '<rect x="' + x + '" y="77" width="18" height="42" rx="9" fi
 const FACES = {
   idle: '<g class="f eg">' + pill(86) + pill(136) + '</g>',
   listening: '<g class="f eg" fill="none" stroke="' + W + '" stroke-width="8" stroke-linecap="round"><path d="M82 110 Q95 76 108 110"/><path d="M132 110 Q145 76 158 110"/></g>',
-  thinking: '<g class="f"><g class="eg">' + pill(86) + pill(136) + '</g><circle cx="174" cy="66" r="14" fill="#A99BFF"/><text x="174" y="72.5" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="700" font-size="19" fill="#fff">?</text></g>',
+  thinking: '<g class="f"><g class="eg">' + pill(86) + pill(136) + '</g><circle cx="164" cy="78" r="11" fill="#A99BFF"/><text x="164" y="84" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="700" font-size="16" fill="#fff">?</text></g>',
   excited: '<g class="f eg" fill="' + W + '"><path d="M95 74 L100.5 92.5 L119 98 L100.5 103.5 L95 122 L89.5 103.5 L71 98 L89.5 92.5 Z"/><path d="M145 74 L150.5 92.5 L169 98 L150.5 103.5 L145 122 L139.5 103.5 L121 98 L139.5 92.5 Z"/></g>',
-  nudge: '<g class="f"><g class="eg">' + pill(86) + pill(136) + '</g><g class="nl" stroke="#FF6B4A" stroke-width="5" stroke-linecap="round" fill="none"><path d="M70 76 L58 70"/><path d="M70 98 L55 98"/><path d="M70 120 L58 126"/><path d="M170 76 L182 70"/><path d="M170 98 L185 98"/><path d="M170 120 L182 126"/></g></g>',
+  nudge: '<g class="f"><g class="eg">' + pill(86) + pill(136) + '</g><g class="nl" stroke="#FF6B4A" stroke-width="5" stroke-linecap="round" fill="none"><path d="M76 78 L66 73"/><path d="M76 98 L63 98"/><path d="M76 120 L66 125"/><path d="M164 78 L174 73"/><path d="M164 98 L177 98"/><path d="M164 120 L174 125"/></g></g>',
   grateful: '<g class="f" fill="#FF6B4A"><path d="M95 118 C76 103 73 86 85 82 C91 80 95 84 95 88 C95 84 99 80 105 82 C117 86 114 103 95 118 Z"/><path d="M145 118 C126 103 123 86 135 82 C141 80 145 84 145 88 C145 84 149 80 155 82 C167 86 164 103 145 118 Z"/></g>',
-  rest: '<g class="f"><g class="eg" stroke="' + W + '" stroke-width="7" stroke-linecap="round"><path d="M84 102 H106"/><path d="M134 102 H156"/></g><text class="zz" x="164" y="80" font-family="Fredoka,sans-serif" font-weight="600" font-size="20" fill="#C8F542">z</text><text class="zz zz2" x="178" y="64" font-family="Fredoka,sans-serif" font-weight="600" font-size="14" fill="#C8F542">z</text></g>',
+  rest: '<g class="f"><g class="eg" stroke="' + W + '" stroke-width="7" stroke-linecap="round"><path d="M84 102 H106"/><path d="M134 102 H156"/></g><text class="zz" x="158" y="86" font-family="Fredoka,sans-serif" font-weight="600" font-size="18" fill="#C8F542">z</text><text class="zz zz2" x="170" y="74" font-family="Fredoka,sans-serif" font-weight="600" font-size="13" fill="#C8F542">z</text></g>',
   create: '<g class="f eg" fill="none" stroke="' + W + '" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M84 82 L106 99 L84 116"/><path d="M156 82 L134 99 L156 116"/></g>'
 };
 const svg = $b("robotSvg"), eyes = $b("faceEyes");
@@ -337,10 +346,10 @@ window.__brandFace = () => cur; window.__brandFaces = FACES; window.__svgSrc = s
         <ellipse id="glow" cx="120" cy="246" rx="88" ry="15"/>
         <circle id="led" cx="120" cy="100" r="88"/>
         <!-- pebble body -->
-        <path d="M70 22 H170 C206 22 228 50 222 90 C214 148 168 212 130 231 Q120 236 110 231 C72 212 26 148 18 90 C12 50 34 22 70 22 Z" fill="url(#pebbleG)" stroke="#fff" stroke-width="3"/>
+        <path d="M120 22 C160 22 186 52 200 100 C214 150 224 168 222 196 C220 222 196 234 160 234 H80 C44 234 20 222 18 196 C16 168 26 150 40 100 C54 52 80 22 120 22 Z" fill="url(#pebbleG)" stroke="#fff" stroke-width="3"/>
         <!-- glossy face screen -->
-        <rect x="44" y="44" width="152" height="108" rx="46" fill="url(#screenG)"/>
-        <path d="M58 82 Q58 56 86 54 L128 54 Q84 66 58 108 Z" fill="#fff" opacity=".09"/>
+        <rect x="56" y="56" width="128" height="86" rx="38" fill="url(#screenG)"/>
+        <path d="M66 86 Q66 68 90 64 L124 64 Q86 74 66 110 Z" fill="#fff" opacity=".09"/>
         <circle id="pupilL" cx="95" cy="100" r="8" fill="#111"/>
         <circle id="pupilR" cx="145" cy="100" r="8" fill="#111"/>
         <rect id="lidL" class="lid" x="76" y="82" width="38" height="36" rx="4" fill="#1b2029"/>
