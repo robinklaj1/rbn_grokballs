@@ -83,6 +83,14 @@
   .tile { border:1px dashed var(--line); border-radius:12px; padding:14px; color:var(--muted); opacity:.5; pointer-events:none; user-select:none; }
   .tile b { display:block; color:var(--text); }
   .tile span { font-size:11px; }
+  /* sitting timer + celebration */
+  #sitReadout { margin-left:auto; text-align:right; font-variant-numeric:tabular-nums; color:var(--muted); }
+  #sitReadout #sitTimer { font-size:20px; font-weight:700; color:var(--text); display:block; }
+  #sitReadout #moveTimer { font-size:11px; display:block; }
+  #demoLbl { font-size:10px; padding:1px 6px; border-radius:99px; border:1px solid var(--think); color:var(--think); }
+  #robotWrap.happy #led { stroke:var(--listen) !important; filter:drop-shadow(0 0 18px var(--listen)); }
+  .confetti { position:fixed; top:-12px; width:9px; height:14px; z-index:9999; pointer-events:none; animation:confFall linear forwards; }
+  @keyframes confFall { to { transform:translateY(105vh) rotate(720deg); opacity:.2; } }
 </style>
 </head>
 <body>
@@ -133,6 +141,7 @@
         <div id="score">--</div>
         <div id="scoreLbl">posture score</div>
       </div>
+      <div id="sitReadout"><span id="sitTimer">sitting 00:00</span><span id="moveTimer"></span><span id="demoLbl" hidden>demo timers</span></div>
       <button id="calibrateBtn" disabled>Calibrate</button>
     </div>
     <div id="status">loading model...</div>
@@ -386,7 +395,7 @@ function updatePosture(eff, now) {
     if (lowSince && now - lowSince >= ALERT_AFTER_MS) {
       if (!stats.episodeCounted) { stats.episodeCounted = true; stats.slouchCount++; }
       if (!postureAlert) { postureAlert = true; if (robotState !== "speaking") window.robot.setState("alert"); }
-      if (now - lastNudge >= NUDGE_GAP_MS) {
+      if (now - lastNudge >= NUDGE_GAP_MS && now - lastAnySpeech >= SPEECH_SEPARATION_MS) {
         lastNudge = now;
         window.speakNudge(NUDGES[nudgeIdx++ % NUDGES.length]);
       }
@@ -470,6 +479,108 @@ async function startCamera() {
   await v.play();
 }
 
+
+// ======================================================================
+// Sitting timer + movement celebration
+//   sitting time counts while a person is visible and mostly still;
+//   brief moves under 10 s don't reset it, longer moves do.
+//   ?demo=1: 60 s sitting alert, 20 s movement goal.
+// ======================================================================
+const SIT_DEMO = new URLSearchParams(location.search).get("demo") === "1";
+const SIT_ALERT_MS = SIT_DEMO ? 60000 : 60 * 60000;
+const SIT_REPEAT_MS = SIT_DEMO ? 30000 : 10 * 60000;
+const MOVE_GOAL_MS = SIT_DEMO ? 20000 : 5 * 60000;
+const MOVE_BREAK_RESET_MS = 30000;  // still this long ends a movement break
+const SIT_MOVE_RESET_MS = 10000;    // moving this long resets the sitting timer
+const STILL_MOTION = 0.12;          // shoulder-widths per second, smoothed
+const SPEECH_SEPARATION_MS = 5000;
+let lastAnySpeech = -Infinity;
+function hookSpeech() {
+  if (window.__speechHooked || typeof window.speakNudge !== "function") return;
+  const orig = window.speakNudge;
+  window.speakNudge = function (...a) { lastAnySpeech = performance.now(); return orig.apply(this, a); };
+  window.__speechHooked = true;
+}
+const sit = { ms: 0, nextAlertAt: SIT_ALERT_MS, pendingAlert: false, moveMs: 0, moveRunMs: 0, stillMs: 0, lastT: null,
+              prev: null, prevT: null, motion: 0, celebrated: false };
+function personVisible(lm) { return !!lm && !!lm[11] && !!lm[12] && (lm[11].visibility ?? 1) >= 0.5 && (lm[12].visibility ?? 1) >= 0.5; }
+function motionLevel(lm, w, h, now) {
+  const ids = [0, 11, 12, 15, 16];
+  const pts = ids.map((i) => (lm[i] && (lm[i].visibility ?? 1) >= 0.5 ? { x: lm[i].x * w, y: lm[i].y * h } : null));
+  const width = Math.hypot(lm[11].x * w - lm[12].x * w, lm[11].y * h - lm[12].y * h) || 1;
+  let rate = 0;
+  if (sit.prev && sit.prevT != null) {
+    const dt = (now - sit.prevT) / 1000;
+    if (dt > 0 && dt < 1) {
+      let sum = 0, n = 0;
+      pts.forEach((p, k) => { if (p && sit.prev[k]) { sum += Math.hypot(p.x - sit.prev[k].x, p.y - sit.prev[k].y); n++; } });
+      if (n) rate = (sum / n) / width / dt;
+    }
+  }
+  sit.prev = pts; sit.prevT = now;
+  sit.motion += (rate - sit.motion) * 0.3;
+  return sit.motion;
+}
+function fmtClock(ms) { const t = Math.floor(ms / 1000); return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); }
+function confetti() {
+  const colors = ["#5b8cff", "#3fd47a", "#ffb020", "#29d3e8", "#ff4d4f", "#ffffff"];
+  for (let i = 0; i < 90; i++) {
+    const d = document.createElement("div");
+    d.className = "confetti";
+    d.style.left = Math.random() * 100 + "vw";
+    d.style.background = colors[i % colors.length];
+    d.style.animationDuration = 2 + Math.random() * 2 + "s";
+    d.style.animationDelay = Math.random() * 0.6 + "s";
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 5000);
+  }
+}
+function celebrate(now) {
+  confetti();
+  $("robotWrap").classList.add("happy");
+  setTimeout(() => $("robotWrap").classList.remove("happy"), 8000);
+  window.speakNudge("Nice! Five minutes of moving. Sitting timer reset.");
+  sit.ms = 0; sit.nextAlertAt = SIT_ALERT_MS; sit.pendingAlert = false;
+  sit.moveMs = 0; sit.moveRunMs = 0; sit.stillMs = 0;
+}
+function sitAlert(now) {
+  if (now - lastAnySpeech < SPEECH_SEPARATION_MS) { sit.pendingAlert = true; return; }
+  sit.pendingAlert = false;
+  sit.nextAlertAt = sit.ms + SIT_REPEAT_MS;
+  const mins = Math.round(sit.ms / 60000);
+  window.speakNudge(SIT_DEMO ? "Demo: sitting timer reached one minute. Stand up and stretch for a few minutes."
+    : "You've been sitting for " + (mins === 60 ? "an hour" : mins + " minutes") + ". Stand up and stretch for a few minutes.");
+  if (robotState !== "speaking") window.robot.setState("alert");
+  setTimeout(() => { if (robotState === "alert" && !postureAlert) window.robot.setState("idle"); }, 5000);
+}
+function updateSitting(lm, w, h, now, stretching) {
+  hookSpeech();
+  const dt = sit.lastT == null ? 0 : Math.min(Math.max(now - sit.lastT, 0), 1000);
+  sit.lastT = now;
+  const visible = personVisible(lm);
+  if (visible) {
+    const motion = motionLevel(lm, w, h, now);
+    const moving = stretching || motion > STILL_MOTION;
+    if (moving) {
+      sit.moveMs += dt; sit.stillMs = 0; sit.moveRunMs += dt;
+      if (sit.moveRunMs >= SIT_MOVE_RESET_MS && sit.ms > 0) { sit.ms = 0; sit.nextAlertAt = SIT_ALERT_MS; sit.pendingAlert = false; }
+    } else {
+      sit.ms += dt; sit.moveRunMs = 0; sit.stillMs += dt;
+      if (sit.stillMs > MOVE_BREAK_RESET_MS) sit.moveMs = 0;
+    }
+    if (sit.moveMs >= MOVE_GOAL_MS) celebrate(now);
+  } else {
+    sit.prev = null; sit.moveRunMs = 0;
+    sit.stillMs += dt;
+    if (sit.stillMs > MOVE_BREAK_RESET_MS) sit.moveMs = 0;
+  }
+  if (sit.pendingAlert) sitAlert(now);
+  else if (sit.ms >= sit.nextAlertAt) sitAlert(now);
+  const el = $("sitTimer"); if (el) el.textContent = "sitting " + fmtClock(sit.ms);
+  const mv = $("moveTimer"); if (mv) mv.textContent = sit.moveMs > 0 ? "moving " + fmtClock(sit.moveMs) + " / " + fmtClock(MOVE_GOAL_MS) : "";
+}
+if (SIT_DEMO) { const d = $("demoLbl"); if (d) d.hidden = false; }
+
 let lastVideoTime = -1;
 function loop() {
   const v = $("video");
@@ -484,6 +595,7 @@ function loop() {
     if (isStretching(lm, w, h)) stretchUntil = now + STRETCH_GRACE_MS;
     stretchNow = now < stretchUntil;
     updatePosture(lm ? computeMetric(lm, w, h) : null, now);
+    updateSitting(lm, w, h, now, isStretching(lm, w, h));
   }
   requestAnimationFrame(loop);
 }
