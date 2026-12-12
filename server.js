@@ -32,7 +32,7 @@ const XAI_MODEL = env.XAI_MODEL || 'grok-4.7';
 const EL_KEY = env.ELEVENLABS_API_KEY || '';
 const EL_AGENT = env.ELEVENLABS_AGENT_ID || '';
 const EL_VOICE = env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM'; // stock "Rachel"
-let publicUrl = (env.PUBLIC_URL || '').replace(/\/+$/, '');
+let publicUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
 const CALLBACK_TOKEN = crypto.randomBytes(24).toString('hex');
 const BOT_TIMEOUT_MS = 60000;
 const WEBHOOK_TIMEOUT_MS = 8000;
@@ -178,7 +178,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (route === 'GET /api/events') {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', ...CORS });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', ...CORS });
+      res.flushHeaders();
       res.write('event: hello\ndata: {}\n\n');
       clients.add(res);
       req.on('close', () => clients.delete(res));
@@ -272,5 +273,5 @@ server.listen(PORT, HOST, () => {
   console.log('mode: ' + MODE);
   console.log('keys: XAI_API_KEY=' + yn(XAI_API_KEY) + ' WEBHOOK_KEY=' + yn(WEBHOOK_KEY) + ' ELEVENLABS_API_KEY=' + yn(EL_KEY) +
     ' ELEVENLABS_AGENT_ID=' + yn(EL_AGENT) + ' ELEVENLABS_VOICE_ID=' + yn(env.ELEVENLABS_VOICE_ID) + ' PUBLIC_URL=' + yn(publicUrl));
-  if (MODE === 'bots' && !publicUrl) startTunnel();
+  if (MODE === 'bots' && !publicUrl && !env.RENDER) startTunnel();
 });

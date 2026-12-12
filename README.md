@@ -30,3 +30,11 @@ Later features read API keys from a `.env` file next to `server.js` (`KEY=value`
 
 - `index.html`: the whole page (robot, camera + posture, task board).
 - `server.js`: local server on port 8787. Routes: `/`, `GET /api/events` (SSE), stubs `POST /api/delegate`, `POST /api/callback`, `POST /api/tts`.
+
+## Deploy to Render
+
+1. In the Render dashboard, click **New > Blueprint** and pick this repo (`robinklaj1/rbn_grokballs`). Render reads `render.yaml`.
+2. When prompted, fill in the 4 secret env vars: `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID`, `XAI_API_KEY`, `WEBHOOK_KEY`. `MODE` is already set to `bots`.
+3. Click deploy. The service is live at its `https://<name>.onrender.com` URL.
+
+`PUBLIC_URL` is set automatically from Render's `RENDER_EXTERNAL_URL`, so bot callbacks reach `/api/callback`. No cloudflared tunnel runs on Render. The local one-command run (`node server.js` on port 8787) is unchanged.

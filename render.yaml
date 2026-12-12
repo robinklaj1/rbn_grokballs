@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: rbn-grokballs
+    runtime: node
+    plan: free
+    buildCommand: echo ok
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_AGENT_ID
+        sync: false
+      - key: XAI_API_KEY
+        sync: false
+      - key: WEBHOOK_KEY
+        sync: false
+      - key: MODE
+        value: bots
