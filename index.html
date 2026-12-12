@@ -508,55 +508,7 @@ function loop() {
 </script>
 <script type="module">
 /* F2 voice (Voice Builder) */
-// Voice (ElevenLabs Agents). Paste as its own <script type="module"> just before <script type="module" id="ui-extras">
-/* UI upgrades (UI Builder): visuals only, hooks into window.robot / window.taskBoard / window.posture */
-const $ui = (id) => document.getElementById(id);
-
-// 1. Blink every 3-6 s
-(function blinkLoop() {
-  setTimeout(() => {
-    for (const id of ["lidL", "lidR"]) {
-      const l = $ui(id); if (!l) continue;
-      l.classList.remove("blink"); void l.getBoundingClientRect(); l.classList.add("blink");
-    }
-    blinkLoop();
-  }, 3000 + Math.random() * 3000);
-})();
-
-// 2. Glowing ring: blue idle, green listening, purple while a bot works, red on posture alert, cyan while speaking
-const RING = { idle: "#5b8cff", listening: "#3fd47a", busy: "#a855f7", speaking: "#29d3e8", alert: "#ff4d4f" };
-const activeTasks = new Map(); // task_id -> start ms
-function updateRing() {
-  const now = Date.now();
-  for (const [id, t0] of activeTasks) if (now - t0 > 150000) activeTasks.delete(id);
-  const st = window.robot.getState();
-  let kind = "idle";
-  if (st === "alert") kind = "alert";
-  else if (st === "speaking") kind = "speaking";
-  else if (st === "listening") kind = "listening";
-  else if (activeTasks.size > 0 || st === "thinking") kind = "busy";
-  document.body.dataset.ring = kind;
-  document.body.style.setProperty("--ring", RING[kind]);
-}
-{
-  const origSet = window.robot.setState.bind(window.robot);
-  window.robot.setState = (n) => { origSet(n); updateRing(); };
-  const origUpsert = window.taskBoard.upsert.bind(window.taskBoard);
-  window.taskBoard.upsert = (t) => {
-    origUpsert(t);
-    if (t && t.task_id) {
-      const stt = String(t.status || "").toLowerCase();
-      if (stt === "done" || stt === "error" || stt === "failed") activeTasks.delete(t.task_id);
-      else if (t.label !== "card" && !activeTasks.has(t.task_id)) activeTasks.set(t.task_id, Date.now());
-      updateRing();
-    }
-  };
-  setInterval(updateRing, 2000);
-  updateRing();
-}
-
-</script>
-</body>, AFTER the existing module script.
+// Voice (ElevenLabs Agents). Paste as its own <script type="module"> just before </body>, AFTER the existing module script.
 // Needs page globals: window.robot, window.taskBoard, window.posture, window.speakNudge (replaced here).
 import { Conversation } from "https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.42.0/+esm";
 
@@ -663,6 +615,54 @@ es.addEventListener("task", (e) => {
   window.taskBoard.upsert(t);
   window.speakNudge("Task done. " + String(t.answer || "").slice(0, 300));
 });
+
+</script>
+<script type="module" id="ui-extras">
+/* UI upgrades (UI Builder): visuals only, hooks into window.robot / window.taskBoard / window.posture */
+const $ui = (id) => document.getElementById(id);
+
+// 1. Blink every 3-6 s
+(function blinkLoop() {
+  setTimeout(() => {
+    for (const id of ["lidL", "lidR"]) {
+      const l = $ui(id); if (!l) continue;
+      l.classList.remove("blink"); void l.getBoundingClientRect(); l.classList.add("blink");
+    }
+    blinkLoop();
+  }, 3000 + Math.random() * 3000);
+})();
+
+// 2. Glowing ring: blue idle, green listening, purple while a bot works, red on posture alert, cyan while speaking
+const RING = { idle: "#5b8cff", listening: "#3fd47a", busy: "#a855f7", speaking: "#29d3e8", alert: "#ff4d4f" };
+const activeTasks = new Map(); // task_id -> start ms
+function updateRing() {
+  const now = Date.now();
+  for (const [id, t0] of activeTasks) if (now - t0 > 150000) activeTasks.delete(id);
+  const st = window.robot.getState();
+  let kind = "idle";
+  if (st === "alert") kind = "alert";
+  else if (st === "speaking") kind = "speaking";
+  else if (st === "listening") kind = "listening";
+  else if (activeTasks.size > 0 || st === "thinking") kind = "busy";
+  document.body.dataset.ring = kind;
+  document.body.style.setProperty("--ring", RING[kind]);
+}
+{
+  const origSet = window.robot.setState.bind(window.robot);
+  window.robot.setState = (n) => { origSet(n); updateRing(); };
+  const origUpsert = window.taskBoard.upsert.bind(window.taskBoard);
+  window.taskBoard.upsert = (t) => {
+    origUpsert(t);
+    if (t && t.task_id) {
+      const stt = String(t.status || "").toLowerCase();
+      if (stt === "done" || stt === "error" || stt === "failed") activeTasks.delete(t.task_id);
+      else if (t.label !== "card" && !activeTasks.has(t.task_id)) activeTasks.set(t.task_id, Date.now());
+      updateRing();
+    }
+  };
+  setInterval(updateRing, 2000);
+  updateRing();
+}
 
 </script>
 </body>
