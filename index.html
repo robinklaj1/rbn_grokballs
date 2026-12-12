@@ -45,6 +45,10 @@
   @keyframes glowp { 0%,100% { opacity:.25; } 50% { opacity:.8; } }
   body[data-ring="speaking"] #glow { animation-name:glowps; }
   @keyframes glowps { 0%,100% { opacity:.6; } 50% { opacity:1; } }
+  /* subtitles under the robot (the old #bubble stays in the DOM, hidden) */
+  #bubble { display:none; }
+  #subs { min-height:56px; max-width:100%; padding:6px 14px; font-size:18px; line-height:1.35; text-align:center; color:#fff; text-shadow:0 1px 6px rgba(0,0,0,.8); opacity:0; transition:opacity .6s ease; }
+  #subs.show { opacity:1; }
   .lid { transform-box:fill-box; transform-origin:top; transform:scaleY(0); }
   .lid.blink { animation:blink .18s ease-in-out; }
   @keyframes blink { 0%,100% { transform:scaleY(0); } 50% { transform:scaleY(1); } }
@@ -112,6 +116,7 @@
       </svg>
       <div id="stateLabel">idle</div>
       <div id="bubble"></div>
+      <div id="subs" aria-live="polite"></div>
     </div>
   </section>
 
@@ -565,6 +570,7 @@ btn.onclick = async () => {
       onStatusChange: ({ status }) => {
         if (status === "disconnected") { conv = null; agentSpeaking = false; btn.textContent = "Start voice"; window.robot.setState("idle"); }
       },
+      onMessage: (m) => { try { if (m && m.message && (m.source === "ai" || m.role === "agent")) window.uiSubtitle && window.uiSubtitle(m.message); } catch {} },
       onModeChange: ({ mode }) => { agentSpeaking = mode === "speaking"; sync(); },
       onError: (e) => { console.error("voice error", e); window.robot.say("Voice error: " + (e?.message || e)); },
     });
@@ -632,6 +638,17 @@ const $ui = (id) => document.getElementById(id);
   }, 3000 + Math.random() * 3000);
 })();
 
+// 3. Subtitles under the robot
+const subs = $ui("subs");
+let subTimer = null;
+function hideSub() { subs.classList.remove("show"); }
+window.uiSubtitle = (text, ms) => {
+  text = String(text || "").trim(); if (!text) return;
+  subs.textContent = text; subs.classList.add("show");
+  clearTimeout(subTimer);
+  subTimer = setTimeout(hideSub, Math.min(25000, Math.max(ms || 0, 3500 + text.length * 55)));
+};
+
 // 2. Glowing ring: blue idle, green listening, purple while a bot works, red on posture alert, cyan while speaking
 const RING = { idle: "#5b8cff", listening: "#3fd47a", busy: "#a855f7", speaking: "#29d3e8", alert: "#ff4d4f" };
 const activeTasks = new Map(); // task_id -> start ms
@@ -649,7 +666,14 @@ function updateRing() {
 }
 {
   const origSet = window.robot.setState.bind(window.robot);
-  window.robot.setState = (n) => { origSet(n); updateRing(); };
+  window.robot.setState = (n) => {
+    const prev = window.robot.getState();
+    origSet(n); updateRing();
+    if (n === "speaking") clearTimeout(subTimer); // keep the subtitle up while speaking
+    else if (prev === "speaking" && subs.classList.contains("show")) { clearTimeout(subTimer); subTimer = setTimeout(hideSub, 3000); }
+  };
+  const origSay = window.robot.say.bind(window.robot);
+  window.robot.say = (text, ms) => { origSay(text, ms); window.uiSubtitle(text, ms); };
   const origUpsert = window.taskBoard.upsert.bind(window.taskBoard);
   window.taskBoard.upsert = (t) => {
     origUpsert(t);
